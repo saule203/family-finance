@@ -54,7 +54,8 @@ public class BudgetController {
                 .orElseThrow(() -> new RuntimeException("分类不存在"));
         budget.setCategory(category);
 
-        return budgetRepository.save(budget);
+        budget.setAmount(EntryInput.amount(budget.getAmount()));
+        return budgetService.setBudget(budget);
     }
 
     // 查询用户本月预算

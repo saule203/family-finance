@@ -1,5 +1,6 @@
 package com.example.familyfinance.controller;
 
+import java.math.BigDecimal;
 import com.example.familyfinance.entity.Member;
 import com.example.familyfinance.entity.User;
 import com.example.familyfinance.repository.MemberRepository;
@@ -63,7 +64,7 @@ public class MemberController {
      *   last12     -> 按近12个月
      */
     @GetMapping("/user/{userId}/perCapitaIncome")
-    public Double getPerCapitaIncome(
+    public BigDecimal getPerCapitaIncome(
             @PathVariable Integer userId,
             @RequestParam(defaultValue = "thisYear") String mode) {
 

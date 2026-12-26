@@ -1,5 +1,6 @@
 package com.example.familyfinance.controller;
 
+import java.math.BigDecimal;
 import com.example.familyfinance.entity.Account;
 import com.example.familyfinance.entity.Budget;
 import com.example.familyfinance.entity.Category;
@@ -9,7 +10,6 @@ import com.example.familyfinance.service.BudgetService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.*;
 
-import java.text.SimpleDateFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -51,8 +51,9 @@ public class ExpenseController {
         Map<String, Object> response = new java.util.HashMap<>();
         response.put("expense", saved);
 
-        int year = expense.getDate().getYear() + 1900;
-        int month = expense.getDate().getMonth() + 1;
+        var date = new java.sql.Date(expense.getDate().getTime()).toLocalDate();
+        int year = date.getYear();
+        int month = date.getMonthValue();
 
         boolean overBudget = budgetService.isOverBudget(saved.getCategory(), saved.getUser(), year, month);
         response.put("overBudget", overBudget);
@@ -89,29 +90,24 @@ public class ExpenseController {
 
     // 分类汇总
     @GetMapping("/summary/user/{userId}")
-    public Map<String, Double> getCategorySummary(@PathVariable Integer userId) {
+    public Map<String, BigDecimal> getCategorySummary(@PathVariable Integer userId) {
         List<Expense> expenses = expenseRepository.findByUserId(userId);
         return expenses.stream()
                 .collect(Collectors.groupingBy(
                         e -> e.getCategory().getName(),
-                        Collectors.summingDouble(Expense::getAmount)
+                        Collectors.reducing(BigDecimal.ZERO, e -> e.getAmount() == null ? BigDecimal.ZERO : e.getAmount(), BigDecimal::add)
                 ));
     }
 
     private Expense mapPayloadToExpense(Expense expense, Map<String, Object> payload) {
         // 金额
-        expense.setAmount(Double.valueOf(payload.get("amount").toString()));
+        expense.setAmount(EntryInput.amount(payload.get("amount")));
 
         // 描述
         expense.setDescription(payload.get("description") != null ? payload.get("description").toString() : null);
 
         // 日期
-        String dateStr = payload.get("date").toString();
-        try {
-            expense.setDate(new SimpleDateFormat("yyyy-MM-dd").parse(dateStr));
-        } catch (Exception e) {
-            throw new RuntimeException("日期格式错误：" + dateStr);
-        }
+        expense.setDate(EntryInput.date(payload.get("date")));
 
         // 分类
         Map<String, Object> catMap = (Map<String, Object>) payload.get("category");

@@ -11,7 +11,6 @@ import com.example.familyfinance.repository.UserRepository;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.*;
 
-import java.text.SimpleDateFormat;
 import java.util.List;
 import java.util.Map;
 
@@ -41,14 +40,10 @@ public class IncomeController {
     @PostMapping
     public Income addIncome(@RequestBody Map<String, Object> payload) {
         Income income = new Income();
-        income.setAmount(Double.valueOf(payload.get("amount").toString()));
+        income.setAmount(EntryInput.amount(payload.get("amount")));
         income.setDescription(payload.get("description") != null ? payload.get("description").toString() : null);
 
-        try {
-            income.setDate(new SimpleDateFormat("yyyy-MM-dd").parse(payload.get("date").toString()));
-        } catch (Exception e) {
-            throw new RuntimeException("日期格式错误：" + payload.get("date"));
-        }
+        income.setDate(EntryInput.date(payload.get("date")));
 
         // 分类
         Long categoryId = Long.valueOf(payload.get("categoryId").toString());
@@ -74,14 +69,10 @@ public class IncomeController {
     @PutMapping("/{id}")
     public Income updateIncome(@PathVariable Integer id, @RequestBody Map<String, Object> payload) {
         return incomeRepository.findById(id).map(income -> {
-            income.setAmount(Double.valueOf(payload.get("amount").toString()));
+            income.setAmount(EntryInput.amount(payload.get("amount")));
             income.setDescription(payload.get("description") != null ? payload.get("description").toString() : null);
 
-            try {
-                income.setDate(new SimpleDateFormat("yyyy-MM-dd").parse(payload.get("date").toString()));
-            } catch (Exception e) {
-                throw new RuntimeException("日期格式错误：" + payload.get("date"));
-            }
+            income.setDate(EntryInput.date(payload.get("date")));
 
             Long categoryId = Long.valueOf(payload.get("categoryId").toString());
             Category category = categoryRepository.findById(categoryId)
@@ -106,44 +97,4 @@ public class IncomeController {
     public void deleteIncome(@PathVariable Integer id) {
         incomeRepository.deleteById(id);
     }
-
-    private Income mapPayloadToIncome(Income income, Map<String, Object> payload) {
-        // 金额
-        income.setAmount(Double.valueOf(payload.get("amount").toString()));
-
-        // 描述
-        income.setDescription(payload.get("description") != null ? payload.get("description").toString() : null);
-
-        // 日期
-        String dateStr = payload.get("date").toString();
-        try {
-            income.setDate(new SimpleDateFormat("yyyy-MM-dd").parse(dateStr));
-        } catch (Exception e) {
-            throw new RuntimeException("日期格式错误：" + dateStr);
-        }
-
-        // 分类
-        Map<String, Object> catMap = (Map<String, Object>) payload.get("category");
-        Long categoryId = Long.valueOf(catMap.get("id").toString());
-        Category category = categoryRepository.findById(categoryId)
-                .orElseThrow(() -> new RuntimeException("分类不存在"));
-        income.setCategory(category);
-
-        // 账户
-        Map<String, Object> accMap = (Map<String, Object>) payload.get("account");
-        Long accountId = Long.valueOf(accMap.get("id").toString());
-        Account account = accountRepository.findById(accountId)
-                .orElseThrow(() -> new RuntimeException("账户不存在"));
-        income.setAccount(account);
-
-        // 用户
-        Map<String, Object> userMap = (Map<String, Object>) payload.get("user");
-        Integer userId = Integer.valueOf(userMap.get("id").toString());
-        income.setUser(userRepository.findById(userId)
-                .orElseThrow(() -> new RuntimeException("用户不存在")));
-
-        return income;
-    }
-
-
 }

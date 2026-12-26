@@ -1,5 +1,6 @@
 package com.example.familyfinance.controller;
 
+import java.math.BigDecimal;
 import com.example.familyfinance.repository.IncomeRepository;
 import com.example.familyfinance.repository.ExpenseRepository;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -24,8 +25,8 @@ public class YearlyChartsController {
     public Map<String, Object> getYearlyData(@RequestParam Integer userId, @RequestParam Integer year) {
         Map<String, Object> result = new HashMap<>();
         List<String> months = new ArrayList<>();
-        List<Double> incomeList = new ArrayList<>();
-        List<Double> expenseList = new ArrayList<>();
+        List<BigDecimal> incomeList = new ArrayList<>();
+        List<BigDecimal> expenseList = new ArrayList<>();
 
         for (int m = 1; m <= 12; m++) {
             months.add(m + "月");
@@ -38,13 +39,15 @@ public class YearlyChartsController {
             Date endDate = Date.from(end.atTime(23,59,59).atZone(ZoneId.systemDefault()).toInstant());
 
             // 收入总额
-            Double incomeSum = incomeRepository.findByUserIdAndDateBetween(userId, startDate, endDate)
-                    .stream().mapToDouble(i -> i.getAmount() != null ? i.getAmount() : 0).sum();
+            BigDecimal incomeSum = incomeRepository.findByUserIdAndDateBetween(userId, startDate, endDate)
+                    .stream().map(i -> i.getAmount()).filter(Objects::nonNull)
+                    .reduce(BigDecimal.ZERO, BigDecimal::add);
             incomeList.add(incomeSum);
 
             // 支出总额
-            Double expenseSum = expenseRepository.findByUserIdAndDateBetween(userId, startDate, endDate)
-                    .stream().mapToDouble(e -> e.getAmount() != null ? e.getAmount() : 0).sum();
+            BigDecimal expenseSum = expenseRepository.findByUserIdAndDateBetween(userId, startDate, endDate)
+                    .stream().map(e -> e.getAmount()).filter(Objects::nonNull)
+                    .reduce(BigDecimal.ZERO, BigDecimal::add);
             expenseList.add(expenseSum);
         }
 

@@ -1,5 +1,6 @@
 package com.example.familyfinance.service;
 
+import java.math.BigDecimal;
 import com.example.familyfinance.entity.Budget;
 import com.example.familyfinance.entity.Category;
 import com.example.familyfinance.entity.Expense;
@@ -11,7 +12,10 @@ import org.springframework.stereotype.Service;
 
 import java.time.LocalDate;
 import java.util.*;
-import java.util.stream.Collectors;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
+import org.springframework.http.HttpStatus;
+import org.springframework.dao.DataIntegrityViolationException;
 
 @Service
 public class BudgetService {
@@ -25,34 +29,58 @@ public class BudgetService {
     /**
      * 设置预算
      */
+    @Transactional
     public Budget setBudget(Budget budget) {
-        return budgetRepository.save(budget);
-    }
-
-    /**
-     * 判断某分类在某年月是否超支
-     */
-    public boolean isOverBudget(Category category, User user, int year, int month) {
-        Optional<Budget> budgetOpt = budgetRepository.findByUser_IdAndYearAndMonth(user.getId(), year, month)
-                .stream()
-                .filter(b -> b.getCategory() != null && category != null && b.getCategory().getId().equals(category.getId()))
-                .findFirst();
-
-        if (budgetOpt.isEmpty()) {
-            return false;
+        Integer userId = budget.getUser().getId();
+        int month = budget.getMonth();
+        if (month < 1 || month > 12) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "月份应为 1 至 12");
         }
-
-        double totalSpent = expenseRepository.findByCategoryAndUserAndMonth(category, user, year, month)
-                .stream()
-                .mapToDouble(e -> e.getAmount() != null ? e.getAmount() : 0)
-                .sum();
-
-        return totalSpent > (budgetOpt.get().getAmount() != null ? budgetOpt.get().getAmount() : 0);
+        if (budget.getId() != null) {
+            budgetRepository.findById(budget.getId())
+                    .filter(b -> b.getUser().getId().equals(userId))
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "预算不存在"));
+        }
+        List<Budget> matches = budgetRepository
+                .findByUser_IdAndYearAndMonth(userId, budget.getYear(), month).stream()
+                .filter(b -> b.getCategory() != null &&
+                        b.getCategory().getId().equals(budget.getCategory().getId())).toList();
+        if (matches.size() > 1 || (!matches.isEmpty() && budget.getId() != null &&
+                !budget.getId().equals(matches.get(0).getId()))) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "该分类当月已有其他预算");
+        }
+        if (!matches.isEmpty()) budget.setId(matches.get(0).getId());
+        try {
+            return budgetRepository.saveAndFlush(budget);
+        } catch (DataIntegrityViolationException ex) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "预算数据冲突，请刷新后重试", ex);
+        }
     }
 
-    /**
-     * 年度预算和支出统计（按月份汇总）
-     */
+    // 迁移前存在重复记录时，各报表临时按最大 ID 取一条，不删除历史数据。
+    private Map<Long, Budget> byCategory(Integer userId, int year, int month) {
+        Map<Long, Budget> result = new LinkedHashMap<>();
+        for (Budget b : budgetRepository.findByUser_IdAndYearAndMonth(userId, year, month)) {
+            if (b.getCategory() != null) {
+                result.merge(b.getCategory().getId(), b, (x,y) -> x.getId() > y.getId() ? x : y);
+            }
+        }
+        return result;
+    }
+
+    private static BigDecimal amount(BigDecimal value) {
+        return value == null ? BigDecimal.ZERO : value;
+    }
+
+    public boolean isOverBudget(Category category, User user, int year, int month) {
+        if (category == null) return false;
+        Budget budget = byCategory(user.getId(), year, month).get(category.getId());
+        if (budget == null) return false;
+        BigDecimal spent = expenseRepository.findByCategoryAndUserAndMonth(category, user, year, month)
+                .stream().map(e -> amount(e.getAmount())).reduce(BigDecimal.ZERO, BigDecimal::add);
+        return spent.compareTo(amount(budget.getAmount())) > 0;
+    }
+
     public List<Map<String, Object>> getYearlyBudgetAndExpense(Integer userId, int year) {
         List<Map<String, Object>> result = new ArrayList<>();
         List<Expense> allExpenses = expenseRepository.findByUserId(userId);
@@ -61,20 +89,17 @@ public class BudgetService {
             final int currentMonth = month;
 
             // 预算总额
-            double budget = budgetRepository.findByUser_IdAndYearAndMonth(userId, year, currentMonth)
-                    .stream()
-                    .mapToDouble(b -> b.getAmount() != null ? b.getAmount() : 0)
-                    .sum();
+            BigDecimal budget = byCategory(userId, year, month).values().stream()
+                    .map(b -> amount(b.getAmount())).reduce(BigDecimal.ZERO, BigDecimal::add);
 
             // 支出总额
-            double spent = allExpenses.stream()
+            BigDecimal spent = allExpenses.stream()
                     .filter(e -> e.getDate() != null)
                     .filter(e -> {
                         LocalDate d = new java.sql.Date(e.getDate().getTime()).toLocalDate();
                         return d.getYear() == year && d.getMonthValue() == currentMonth;
                     })
-                    .mapToDouble(e -> e.getAmount() != null ? e.getAmount() : 0)
-                    .sum();
+                    .map(e -> amount(e.getAmount())).reduce(BigDecimal.ZERO, BigDecimal::add);
 
             Map<String, Object> data = new HashMap<>();
             data.put("month", currentMonth);
@@ -90,51 +115,26 @@ public class BudgetService {
      */
     public List<Map<String, Object>> getMonthlyBudgetAndExpenseByCategory(Integer userId, int year, int month) {
         List<Map<String, Object>> result = new ArrayList<>();
-        List<Budget> budgets = budgetRepository.findByUser_IdAndYearAndMonth(userId, year, month);
-
-        for (Budget b : budgets) {
-            if (b.getCategory() == null) continue;
-
-            String categoryName = b.getCategory().getName() != null ? b.getCategory().getName() : "未知分类";
-            double budgetAmount = b.getAmount() != null ? b.getAmount() : 0.0;
-
-            List<Expense> expenses = expenseRepository.findByUserAndCategoryAndYearAndMonth(
-                    userId, b.getCategory(), year, month);
-
-            double spentAmount = expenses.stream()
-                    .mapToDouble(e -> e.getAmount() != null ? e.getAmount() : 0)
-                    .sum();
-
-            Map<String, Object> data = new HashMap<>();
-            data.put("category", categoryName);
-            data.put("budget", budgetAmount);
-            data.put("expense", spentAmount);
-            result.add(data);
+        Map<Long, Budget> budgets = byCategory(userId, year, month);
+        Map<Long, Category> categories = new LinkedHashMap<>();
+        budgets.forEach((id,b) -> categories.put(id, b.getCategory()));
+        Map<Long, BigDecimal> spending = new HashMap<>();
+        LocalDate start = LocalDate.of(year, month, 1);
+        for (Expense e : expenseRepository.findByUserIdAndDateBetween(userId,
+                java.sql.Date.valueOf(start), java.sql.Date.valueOf(start.plusMonths(1).minusDays(1)))) {
+            Category category = e.getCategory();
+            Long id = category == null ? null : category.getId();
+            categories.putIfAbsent(id, category);
+            spending.merge(id, amount(e.getAmount()), BigDecimal::add);
         }
-
-        // 支出没有预算的分类
-        List<Expense> allExpenses = expenseRepository.findByUserId(userId).stream()
-                .filter(e -> e.getDate() != null)
-                .filter(e -> {
-                    LocalDate d = new java.sql.Date(e.getDate().getTime()).toLocalDate();
-                    return d.getYear() == year && d.getMonthValue() == month;
-                })
-                .toList();
-
-        Map<String, Double> expensesWithoutBudget = allExpenses.stream()
-                .filter(e -> e.getCategory() != null && budgets.stream()
-                        .noneMatch(b -> b.getCategory() != null && b.getCategory().getId().equals(e.getCategory().getId())))
-                .collect(Collectors.groupingBy(e -> e.getCategory().getName() != null ? e.getCategory().getName() : "未知分类",
-                        Collectors.summingDouble(e -> e.getAmount() != null ? e.getAmount() : 0)));
-
-        for (Map.Entry<String, Double> entry : expensesWithoutBudget.entrySet()) {
-            Map<String, Object> data = new HashMap<>();
-            data.put("category", entry.getKey());
-            data.put("budget", 0.0);
-            data.put("expense", entry.getValue());
-            result.add(data);
-        }
-
+        categories.forEach((id, category) -> {
+            Budget budget = budgets.get(id);
+            Map<String, Object> row = new HashMap<>();
+            row.put("category", category == null || category.getName() == null ? "未知分类" : category.getName());
+            row.put("budget", budget == null ? BigDecimal.ZERO : amount(budget.getAmount()));
+            row.put("expense", spending.getOrDefault(id, BigDecimal.ZERO));
+            result.add(row);
+        });
         return result;
     }
 }
